@@ -1,14 +1,18 @@
+/* 渲染层：三区工作台（筛选轨 / 列表 / 详情） */
+
 const state = {
   filePath: null,
   result: null,
-  previewRows: [],
-  headers: [],
+  mode: 'issue', // issue | shop
+  level: '',
+  group: '',
+  keyword: '',
+  selected: null, // issueKey 或商户许可证号
   checked: false
 };
 
 const $ = id => document.getElementById(id);
 
-// 表格内容来自 Excel，统一转义避免破坏结构
 const esc = v => {
   if (v === null || v === undefined) return '';
   return String(v)
@@ -19,8 +23,12 @@ const esc = v => {
 };
 
 const num = n => (typeof n === 'number' ? n.toLocaleString('zh-CN') : String(n == null ? '' : n));
-
 const shortNum = n => (n > 9999 ? Math.round(n / 1000) + 'k' : String(n));
+
+const levelName = l => (l === 'error' ? '错误' : l === 'warning' ? '提醒' : '疑似错误');
+const levelClass = l => (l === 'error' ? 'error' : l === 'warning' ? 'warning' : 'suspect');
+
+const issueKey = it => it.row + '|' + it.ruleId + '|' + it.field;
 
 let toastTimer = null;
 function showToast(msg) {
@@ -31,40 +39,51 @@ function showToast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     t.classList.add('hide');
-    setTimeout(() => { if (t.classList.contains('hide')) t.hidden = true; }, 200);
-  }, 3800);
+    setTimeout(() => {
+      if (t.classList.contains('hide')) t.hidden = true;
+    }, 200);
+  }, 3600);
 }
 
 function setLoading(on) {
   const runBtn = $('runCheck');
   const pickBtn = $('pickFile');
-  runBtn.disabled = on;
-  pickBtn.disabled = on;
-  runBtn.classList.toggle('loading', on);
-  const label = runBtn.querySelector('.btn-label');
-  if (label) label.textContent = on ? '校验中…' : '开始校验';
+  if (runBtn) {
+    runBtn.disabled = on;
+    runBtn.classList.toggle('loading', on);
+    const label = runBtn.querySelector('.btn-label');
+    if (label) label.textContent = on ? '校验中…' : '开始校验';
+  }
+  if (pickBtn) pickBtn.disabled = on;
 }
 
-// ---------- 导航 ----------
-const navTitles = {
-  import: ['导入与校验', '选择国标维护 Excel，解析后一键执行校验规则'],
-  result: ['结果与报告', '查看校验统计与问题明细，可导出 Excel 报告'],
-  rules: ['规则库', '查看内置规则与可配置规则']
+/* ---------- 导航 ---------- */
+
+const VIEW_TITLE = {
+  import: '导入与校验',
+  result: '结果与报告',
+  rules: '规则库'
 };
 
-document.querySelectorAll('.nav-item').forEach(item => {
+document.querySelectorAll('.rail-item').forEach(item => {
   item.addEventListener('click', () => switchView(item.dataset.view));
 });
 
 function switchView(view) {
-  document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === view));
+  document.querySelectorAll('.rail-item').forEach(n => n.classList.toggle('active', n.dataset.view === view));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + view));
-  $('pageTitle').textContent = navTitles[view][0];
-  $('pageSubtitle').textContent = navTitles[view][1];
-  document.querySelector('.main').scrollTop = 0;
+  $('pageTitle').textContent = VIEW_TITLE[view] || '';
+
+  const hasFile = !!state.result;
+  const hasIssues = hasFile && state.checked;
+
+  $('runCheck').hidden = !(view === 'import' && hasFile && !state.checked);
+  $('exportReport').hidden = !(view === 'result' && hasIssues);
+  $('searchWrap').hidden = !(view === 'result' && hasIssues);
 }
 
-// ---------- 导入与校验 ----------
+/* ---------- 导入 ---------- */
+
 async function pickFile() {
   const p = await window.api.selectFile();
   if (!p) return;
@@ -77,20 +96,22 @@ async function loadFile(filePath) {
   try {
     const data = await window.api.validateFile(filePath);
     state.result = data;
-    state.headers = data.headers;
-    state.previewRows = data.preview;
-    renderFileInfo(data);
-    renderPreview(data);
-    $('dropzone').hidden = true;
+    state.checked = false;
+    state.selected = null;
+    state.level = '';
+    state.group = '';
+    state.keyword = '';
+    $('filterKeyword').value = '';
+
+    renderImport(data);
     $('importIntro').hidden = true;
-    $('filePanel').hidden = false;
-    $('previewPanel').hidden = false;
-    $('checkStats').hidden = true;
+    $('importBody').hidden = false;
     $('fileChip').hidden = false;
     $('fileName').textContent = data.fileName;
     $('fileName').title = data.fileName;
-    showToast('文件解析完成：' + num(data.totalRows) + ' 行，确认无误后可开始校验');
+
     switchView('import');
+    showToast('解析完成：' + num(data.totalRows) + ' 行，可开始校验');
   } catch (e) {
     showToast('读取失败：' + e.message);
   } finally {
@@ -98,29 +119,48 @@ async function loadFile(filePath) {
   }
 }
 
-function renderFileInfo(data) {
+function renderImport(data) {
   $('infoName').textContent = data.fileName;
   $('infoName').title = data.fileName;
-  $('infoRows').textContent = num(data.totalRows) + ' 行';
-  $('infoCols').textContent = data.headers.length + ' 列';
-  const isCompare = data.fileKind === 'compare';
-  $('infoType').textContent = isCompare ? '省标国标对照表' : '国标维护表';
-  $('fileKindBadge').textContent = isCompare ? '对照校验' : '国标校验';
+  $('infoRows').textContent = num(data.totalRows);
+  $('infoCols').textContent = data.headers.length;
+  $('infoType').textContent = data.fileKind === 'compare' ? '省标国标对照表' : '国标维护表';
+  $('fileKindBadge').textContent = data.fileKind === 'compare' ? '对照校验' : '国标校验';
+
+  // 规则适用范围：因缺列而不执行的规则
+  const note = $('ruleScopeNote');
+  const skipped = data.skippedRules || [];
+  const applied = (data.rules || []).length;
+  if (skipped.length) {
+    note.innerHTML =
+      '本次适用 <b>' + applied + '</b> 条规则；另有 <b class="warn-text">' + skipped.length +
+      '</b> 条因表中缺少对应列未执行：' + esc(skipped.slice(0, 4).map(r => r.name).join('、')) +
+      (skipped.length > 4 ? ' 等' : '');
+  } else {
+    note.innerHTML = '本次适用 <b>' + applied + '</b> 条规则，表头列完整，无规则被跳过。';
+  }
+
+  renderPreview(data);
 }
 
 function renderPreview(data) {
-  const table = $('previewTable');
   const headers = data.headers;
-  const headHtml = '<thead><tr><th class="num-col">行号</th>' + headers.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr></thead>';
-  const rowsHtml = data.preview.map((row, i) => {
-    const lineNo = row.__rowNo || (i + 2);
-    const tds = headers.map(h => '<td title="' + esc(row[h]) + '">' + esc(row[h]) + '</td>').join('');
-    return '<tr><td class="num-col">' + lineNo + '</td>' + tds + '</tr>';
-  }).join('');
-  table.innerHTML = headHtml + '<tbody>' + rowsHtml + '</tbody>';
+  $('previewTable').innerHTML =
+    '<thead><tr><th class="num-col">行号</th>' +
+    headers.map(h => '<th>' + esc(h) + '</th>').join('') +
+    '</tr></thead><tbody>' +
+    data.preview
+      .map((row, i) => {
+        const lineNo = row.__rowNo || i + 2;
+        const tds = headers.map(h => '<td title="' + esc(row[h]) + '">' + esc(row[h]) + '</td>').join('');
+        return '<tr><td class="num-col">' + lineNo + '</td>' + tds + '</tr>';
+      })
+      .join('') +
+    '</tbody>';
 }
 
-// 校验：文件导入时已完整解析并试算一次，这里直接渲染结果，不再重复计算
+/* ---------- 校验 ---------- */
+
 async function runCheck() {
   if (!state.filePath) {
     showToast('请先选择 Excel 文件');
@@ -133,17 +173,17 @@ async function runCheck() {
   setLoading(true);
   try {
     const data = state.result;
-    renderStats(data.stats);
-    renderIssueTable(data);
+    state.checked = true;
+    state.selected = null;
+
     $('resultEmpty').hidden = true;
     $('resultBody').hidden = false;
-    $('checkStats').hidden = false;
-    state.checked = true;
-    const badge = $('navIssueCount');
-    badge.textContent = shortNum(data.stats.issues);
-    badge.hidden = !data.stats.issues;
-    showToast('校验完成：共 ' + num(data.stats.total) + ' 户，发现问题 ' + num(data.stats.issues) + ' 条');
+    $('railBadge').hidden = !data.stats.issues;
+    $('railBadge').textContent = shortNum(data.stats.issues);
+
+    renderBench();
     switchView('result');
+    showToast('校验完成：共 ' + num(data.stats.total) + ' 户，发现问题 ' + num(data.stats.issues) + ' 条');
   } catch (e) {
     showToast('校验失败：' + e.message);
   } finally {
@@ -151,145 +191,380 @@ async function runCheck() {
   }
 }
 
-// ---------- KPI ----------
-function kpiCard(opts) {
-  const cls = opts.cls ? ' ' + opts.cls : '';
-  return '<div class="kpi-card' + cls + '">' +
-    '<div class="kpi-label">' + esc(opts.label) + '</div>' +
-    '<div class="kpi-value">' + num(opts.value) + (opts.unit ? '<small>' + esc(opts.unit) + '</small>' : '') + '</div>' +
-    (opts.foot ? '<div class="kpi-foot">' + opts.foot + '</div>' : '') +
-    '</div>';
+/* ---------- 筛选与列表 ---------- */
+
+function issueList() {
+  return (state.result && state.result.issues) || [];
 }
 
-function renderStats(s) {
-  const total = s.total || 0;
-  const err = s.byLevel.error || 0;
-  const warn = s.byLevel.warning || 0;
-  const sus = s.byLevel.suspect || 0;
-  const sum = err + warn + sus || 1;
-  const pct = n => (n / sum * 100).toFixed(2) + '%';
-  const passRate = total ? (s.passed / total * 100).toFixed(1) : '0.0';
-  const problemRate = total ? (s.problemRows / total * 100).toFixed(1) : '0.0';
-
-  const main =
-    '<div class="kpi-card is-main">' +
-      '<div class="kpi-label">问题总数</div>' +
-      '<div class="kpi-value">' + num(s.issues) + '<small>条</small></div>' +
-      '<div class="dist">' +
-        '<div class="dist-bar">' +
-          '<i style="width:' + pct(err) + ';background:#e2594b"></i>' +
-          '<i style="width:' + pct(warn) + ';background:#e0a63c"></i>' +
-          '<i style="width:' + pct(sus) + ';background:#cf8352"></i>' +
-        '</div>' +
-        '<div class="dist-legend">' +
-          '<span><i class="dot error"></i>错误<b>' + num(err) + '</b></span>' +
-          '<span><i class="dot warning"></i>提醒<b>' + num(warn) + '</b></span>' +
-          '<span><i class="dot suspect"></i>疑似<b>' + num(sus) + '</b></span>' +
-        '</div>' +
-      '</div>' +
-    '</div>';
-
-  const cards = main +
-    kpiCard({
-      label: '总商户数',
-      value: total,
-      unit: '户',
-      foot: '数据行数 ' + num(total)
-    }) +
-    kpiCard({
-      label: '通过商户',
-      value: s.passed,
-      unit: '户',
-      cls: 'accent-ok',
-      foot: '通过率 <b style="color:#2a8259">' + passRate + '%</b>'
-    }) +
-    kpiCard({
-      label: '问题商户',
-      value: s.problemRows,
-      unit: '户',
-      foot: '占比 ' + problemRate + '%'
-    }) +
-    kpiCard({
-      label: '错误条数',
-      value: err,
-      unit: '条',
-      cls: 'accent-error',
-      foot: '需优先整改'
-    });
-
-  $('checkStats').innerHTML = cards;
-  $('resultStats').innerHTML = cards;
+function countBy(list, key) {
+  const m = {};
+  list.forEach(it => {
+    const k = key(it);
+    m[k] = (m[k] || 0) + 1;
+  });
+  return m;
 }
 
-// ---------- 问题明细 ----------
-function levelName(level) {
-  return level === 'error' ? '错误' : level === 'warning' ? '提醒' : '疑似错误';
-}
-
-const ISSUE_HEAD =
-  '<colgroup>' +
-  '<col style="width:54px">' +
-  '<col style="width:124px">' +
-  '<col style="width:178px">' +
-  '<col style="width:104px">' +
-  '<col style="width:100px">' +
-  '<col style="width:74px">' +
-  '<col>' +
-  '<col style="width:142px">' +
-  '</colgroup>' +
-  '<thead><tr>' +
-  '<th class="num-col">行号</th>' +
-  '<th>许可证号</th>' +
-  '<th>客户名称</th>' +
-  '<th>问题字段</th>' +
-  '<th>当前值</th>' +
-  '<th>类型</th>' +
-  '<th>问题描述</th>' +
-  '<th>修改建议</th>' +
-  '</tr></thead>';
-
-function renderIssueTable(data) {
-  renderFilteredIssues(data.issues);
-}
-
-function renderFilteredIssues(issues) {
-  const level = $('filterLevel').value;
-  const kw = $('filterKeyword').value.trim().toLowerCase();
-  const filtered = issues.filter(it => {
-    if (level && it.level !== level) return false;
+function getFiltered() {
+  const kw = state.keyword.trim().toLowerCase();
+  return issueList().filter(it => {
+    if (state.level && it.level !== state.level) return false;
+    if (state.group && it.group !== state.group) return false;
     if (kw) {
-      const text = (it.field + ' ' + esc(it.customer) + ' ' + it.message + ' ' + it.suggestion).toLowerCase();
+      const text = (it.field + ' ' + it.customer + ' ' + it.license + ' ' + it.message + ' ' + it.suggestion).toLowerCase();
       if (!text.includes(kw)) return false;
     }
     return true;
   });
+}
 
-  const rows = filtered.map(it => {
-    const cls = it.level === 'error' ? 'error' : it.level === 'warning' ? 'warning' : 'suspect';
-    return '<tr>' +
-      '<td class="num-col">' + it.row + '</td>' +
-      '<td class="col-mono">' + esc(it.license) + '</td>' +
-      '<td><span class="clamp2" title="' + esc(it.customer) + '">' + esc(it.customer) + '</span></td>' +
-      '<td class="col-field">' + esc(it.field) + '</td>' +
-      '<td class="col-value"><span class="clamp2">' + esc(it.value) + '</span></td>' +
-      '<td><span class="level-tag ' + cls + '">' + levelName(it.level) + '</span></td>' +
-      '<td><span class="clamp2">' + esc(it.message) + '</span><span class="rule-note">' + esc(it.ruleName) + ' · ' + esc(it.ruleId) + '</span></td>' +
-      '<td class="col-value"><span class="clamp2">' + esc(it.suggestion) + '</span></td>' +
-      '</tr>';
-  }).join('');
+function shopMap(list) {
+  const map = new Map();
+  list.forEach(it => {
+    const key = it.license || it.customer || '未知';
+    if (!map.has(key)) {
+      map.set(key, { license: it.license, customer: it.customer, issues: [] });
+    }
+    map.get(key).issues.push(it);
+  });
+  return map;
+}
 
-  $('issueTable').innerHTML = ISSUE_HEAD +
-    '<tbody>' + (rows || '<tr class="empty-row"><td colspan="8">没有符合当前筛选条件的问题</td></tr>') + '</tbody>';
+function renderBench() {
+  ensureSelection();
+  renderFilters();
+  renderList();
+  renderDetail();
+}
 
-  const meta = $('issueMeta');
-  if (meta) {
-    meta.innerHTML =
-      '共 <b>' + num(issues.length) + '</b> 条问题' +
-      (filtered.length !== issues.length
-        ? '<span class="sep">·</span>当前筛选 <b>' + num(filtered.length) + '</b> 条'
-        : '');
+// 当前视图下的条目 key，顺序必须与列表渲染一致
+function currentKeys(list) {
+  if (state.mode === 'shop') {
+    return [...shopMap(list).entries()]
+      .sort((a, b) => b[1].issues.length - a[1].issues.length)
+      .map(([k]) => k);
+  }
+  return list.map(issueKey);
+}
+
+// 保证右侧详情永远有内容：选中项被筛掉时自动落到第一条
+function ensureSelection() {
+  const keys = currentKeys(getFiltered());
+  if (!keys.length) {
+    state.selected = null;
+    return;
+  }
+  if (!state.selected || !keys.includes(state.selected)) state.selected = keys[0];
+}
+
+function renderFilters() {
+  const all = issueList();
+  $('fTotal').textContent = num(all.length);
+
+  const lv = countBy(all, it => it.level);
+  const levels = [
+    ['', '全部级别', all.length, ''],
+    ['error', '错误', lv.error || 0, 'error'],
+    ['warning', '提醒', lv.warning || 0, 'warning'],
+    ['suspect', '疑似错误', lv.suspect || 0, 'suspect']
+  ];
+  $('filterLevels').innerHTML = levels
+    .map(([val, name, n, cls]) =>
+      '<button class="filter-item' + (state.level === val ? ' active' : '') + '" data-level="' + val + '">' +
+      (cls ? '<i class="fi-dot ' + cls + '"></i>' : '<i class="fi-dot"></i>') +
+      '<span class="fi-name">' + name + '</span>' +
+      '<span class="fi-count' + (n ? '' : ' zero') + '">' + num(n) + '</span>' +
+      '</button>'
+    )
+    .join('');
+
+  // 分组计数基于当前级别
+  const forGroup = all.filter(it => !state.level || it.level === state.level);
+  const gp = countBy(forGroup, it => it.group);
+  const groups = Object.keys(gp).sort((a, b) => gp[b] - gp[a]);
+  $('filterGroups').innerHTML =
+    '<button class="filter-item' + (state.group === '' ? ' active' : '') + '" data-group="">' +
+    '<span class="fi-name">全部</span><span class="fi-count">' + num(forGroup.length) + '</span></button>' +
+    groups
+      .map(g =>
+        '<button class="filter-item' + (state.group === g ? ' active' : '') + '" data-group="' + esc(g) + '">' +
+        '<span class="fi-name">' + esc(g) + '</span>' +
+        '<span class="fi-count">' + num(gp[g]) + '</span></button>'
+      )
+      .join('');
+
+  $('filterLevels').querySelectorAll('.filter-item').forEach(b =>
+    b.addEventListener('click', () => {
+      state.level = b.dataset.level;
+      state.selected = null;
+      renderBench();
+    })
+  );
+  $('filterGroups').querySelectorAll('.filter-item').forEach(b =>
+    b.addEventListener('click', () => {
+      state.group = b.dataset.group;
+      state.selected = null;
+      renderBench();
+    })
+  );
+}
+
+const LIST_HEAD =
+  '<span>行号</span><span>客户名称</span><span>问题字段</span><span>问题描述</span><span>级别</span>';
+
+function renderList() {
+  const filtered = getFiltered();
+
+  if (state.mode === 'shop') {
+    $('listHead').innerHTML = '<span>商户（按问题数降序）</span>';
+    $('listHead').style.gridTemplateColumns = 'minmax(0, 1fr)';
+    renderShopList(filtered);
+  } else {
+    $('listHead').style.gridTemplateColumns = '';
+    $('listHead').innerHTML = LIST_HEAD;
+    renderIssueList(filtered);
+  }
+
+  $('issueMeta').innerHTML =
+    '共 <b>' + num(issueList().length) + '</b> 条' +
+    (filtered.length !== issueList().length ? '<span> · 当前筛选 <b>' + num(filtered.length) + '</b> 条</span>' : '') +
+    '<span> · 上下键切换</span>';
+}
+
+function renderIssueList(filtered) {
+  const box = $('issueList');
+  if (!filtered.length) {
+    box.innerHTML = '<div class="list-empty">没有符合当前筛选条件的问题</div>';
+    return;
+  }
+  box.innerHTML = filtered
+    .map((it, i) => {
+      const key = issueKey(it);
+      const prev = i > 0 ? filtered[i - 1] : null;
+      // 同一户连续出现时不重复客户名，用短横标记续行，避免 27 行同名
+      const sameShop = prev && it.license && prev.license === it.license;
+      const shopCell = sameShop
+        ? '<span class="lr-shop same"><i class="same-mark"></i></span>'
+        : '<span class="lr-shop" title="' + esc(it.customer) + '">' + esc(it.customer) + '</span>';
+      return (
+        '<div class="list-row' + (state.selected === key ? ' selected' : '') + '" data-key="' + esc(key) + '">' +
+        '<span class="lr-no">' + it.row + '</span>' +
+        shopCell +
+        '<span class="lr-field" title="' + esc(it.field) + '">' + esc(it.field) + '</span>' +
+        '<span class="lr-msg" title="' + esc(it.message) + '">' + esc(it.message) + '</span>' +
+        '<span class="lr-level"><span class="level-tag ' + levelClass(it.level) + '">' + levelName(it.level) + '</span></span>' +
+        '</div>'
+      );
+    })
+    .join('');
+
+  box.querySelectorAll('.list-row').forEach(row =>
+    row.addEventListener('click', () => select(row.dataset.key))
+  );
+}
+
+function renderShopList(filtered) {
+  const box = $('issueList');
+  if (!filtered.length) {
+    box.innerHTML = '<div class="list-empty">没有符合当前筛选条件的问题</div>';
+    return;
+  }
+  const shops = [...shopMap(filtered).entries()].sort((a, b) => b[1].issues.length - a[1].issues.length);
+
+  box.innerHTML = shops
+    .map(([key, s]) => {
+      const fields = [...new Set(s.issues.map(i => i.field))].slice(0, 3);
+      return (
+        '<button class="shop-card' + (state.selected === key ? ' selected' : '') + '" data-key="' + esc(key) + '">' +
+        '<div class="shop-top">' +
+        '<span class="shop-name">' + esc(s.customer || '（无客户名称）') + '</span>' +
+        '<span class="shop-lic">' + esc(s.license) + '</span>' +
+        '<span class="shop-count">' + s.issues.length + ' 条</span>' +
+        '</div>' +
+        '<div class="shop-sub">' +
+        fields.map(f => '<span>' + esc(f) + '</span>').join('<span>·</span>') +
+        (s.issues.length > 3 ? '<span>…</span>' : '') +
+        '</div>' +
+        '</button>'
+      );
+    })
+    .join('');
+
+  box.querySelectorAll('.shop-card').forEach(card =>
+    card.addEventListener('click', () => select(card.dataset.key))
+  );
+}
+
+/* ---------- 选中与详情 ---------- */
+
+function select(key) {
+  state.selected = key;
+  renderList();
+  renderDetail();
+
+  const bench = $('resultBody');
+  if (bench) bench.classList.add('detail-open');
+
+  const el = $('issueList').querySelector('[data-key="' + CSS.escape(key) + '"]');
+  if (el) el.scrollIntoView({ block: 'nearest' });
+}
+
+function findIssue(key) {
+  return issueList().find(it => issueKey(it) === key);
+}
+
+const DETAIL_CLOSE =
+  '<button class="detail-close" id="closeDetail" aria-label="关闭详情" title="关闭详情">' +
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button>';
+
+function renderDetail() {
+  const pane = $('detailPane');
+  if (!state.selected) {
+    pane.innerHTML =
+      '<div class="detail-idle">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7h11M8 12h11M8 17h7"/><circle cx="4.2" cy="7" r="1.1" fill="currentColor" stroke="none"/><circle cx="4.2" cy="12" r="1.1" fill="currentColor" stroke="none"/></svg>' +
+      '选中左侧任意一条问题<br>这里会展开完整字段与修改建议' +
+      '</div>';
+    return;
+  }
+
+  if (state.mode === 'shop') {
+    renderShopDetail(pane, state.selected);
+    return;
+  }
+
+  const it = findIssue(state.selected);
+  if (!it) {
+    state.selected = null;
+    renderDetail();
+    return;
+  }
+
+  pane.innerHTML =
+    '<div class="detail-head">' + DETAIL_CLOSE +
+    '<div class="detail-title">' + esc(it.customer || '（无客户名称）') + '</div>' +
+    '<div class="detail-meta">' +
+    '<span class="mono">' + esc(it.license) + '</span>' +
+    '<span>Excel 第 ' + it.row + ' 行</span>' +
+    '<span class="level-tag ' + levelClass(it.level) + '">' + levelName(it.level) + '</span>' +
+    '</div>' +
+    '</div>' +
+    '<div class="detail-body">' +
+    '<div class="d-row"><div class="d-label">问题字段</div><div class="d-value">' + esc(it.field) + '</div></div>' +
+    '<div class="d-row"><div class="d-label">当前值</div><div class="d-value ' + (it.value === '' || it.value == null ? 'is-empty' : 'mono') + '">' +
+    (it.value === '' || it.value == null ? '（空）' : esc(it.value)) + '</div></div>' +
+    '<div class="d-row"><div class="d-label">问题描述</div><div class="d-value">' + esc(it.message) + '</div></div>' +
+    '<div class="d-row"><div class="d-label">修改建议</div><div class="d-suggest">' + esc(it.suggestion || '—') + '</div></div>' +
+    '<div class="d-row"><div class="d-label">触发规则</div><div class="d-value"><span class="d-rule">' + esc(it.ruleId) + '</span> ' + esc(it.ruleName) + '</div></div>' +
+    '</div>' +
+    '<div class="detail-actions">' +
+    '<button class="btn" id="copyCell">复制当前值</button>' +
+    '<button class="btn" id="jumpShop">查看该户全部</button>' +
+    '</div>';
+
+  const copyBtn = $('copyCell');
+  if (copyBtn) {
+    copyBtn.addEventListener('click', () => {
+      navigator.clipboard.writeText(it.value == null ? '' : String(it.value)).then(
+        () => showToast('已复制：' + (it.value === '' ? '（空）' : it.value)),
+        () => showToast('复制失败')
+      );
+    });
+  }
+
+  const jumpBtn = $('jumpShop');
+  if (jumpBtn) {
+    jumpBtn.addEventListener('click', () => {
+      state.mode = 'shop';
+      document.querySelectorAll('#viewSeg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === 'shop'));
+      state.selected = it.license || it.customer;
+      renderList();
+      renderDetail();
+    });
   }
 }
+
+function renderShopDetail(pane, licenseKey) {
+  const shops = shopMap(getFiltered());
+  const s = shops.get(licenseKey);
+  if (!s) {
+    state.selected = null;
+    renderDetail();
+    return;
+  }
+
+  const items = s.issues
+    .map(
+      it =>
+        '<div class="list-row" data-key="' + esc(issueKey(it)) + '" style="grid-template-columns:46px minmax(0,1fr) auto">' +
+        '<span class="lr-no">' + it.row + '</span>' +
+        '<span class="lr-field" title="' + esc(it.message) + '">' + esc(it.field) + ' · ' + esc(it.message) + '</span>' +
+        '<span class="lr-level"><span class="level-tag ' + levelClass(it.level) + '">' + levelName(it.level) + '</span></span>' +
+        '</div>'
+    )
+    .join('');
+
+  pane.innerHTML =
+    '<div class="detail-head">' + DETAIL_CLOSE +
+    '<div class="detail-title">' + esc(s.customer || '（无客户名称）') + '</div>' +
+    '<div class="detail-meta"><span class="mono">' + esc(s.license) + '</span><span>' + s.issues.length + ' 条问题</span></div>' +
+    '</div>' +
+    '<div class="detail-body">' +
+    '<div class="d-label" style="margin-bottom:8px">该户全部问题</div>' +
+    '<div style="margin:0 -18px">' + items + '</div>' +
+    '</div>';
+}
+
+/* ---------- 视图切换 ---------- */
+
+document.querySelectorAll('#viewSeg .seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.mode = btn.dataset.mode;
+    state.selected = null;
+    document.querySelectorAll('#viewSeg .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+    renderBench();
+  });
+});
+
+/* ---------- 键盘 ---------- */
+
+document.addEventListener('keydown', e => {
+  const tag = (e.target.tagName || '').toLowerCase();
+  const typing = tag === 'input' || tag === 'textarea';
+
+  if (e.key === '/' && !typing) {
+    e.preventDefault();
+    $('filterKeyword').focus();
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (typing) {
+      $('filterKeyword').blur();
+      return;
+    }
+    const bench = $('resultBody');
+    if (bench && bench.classList.contains('detail-open')) {
+      bench.classList.remove('detail-open');
+      return;
+    }
+  }
+  if (typing) return;
+
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!state.checked || !$('view-result').classList.contains('active')) return;
+    e.preventDefault();
+    const keys = currentKeys(getFiltered());
+    if (!keys.length) return;
+    const cur = keys.indexOf(state.selected);
+    let next;
+    if (cur === -1) next = 0;
+    else next = e.key === 'ArrowDown' ? Math.min(cur + 1, keys.length - 1) : Math.max(cur - 1, 0);
+    select(keys[next]);
+  }
+});
+
+/* ---------- 导出 ---------- */
 
 async function exportReport() {
   if (!state.result || !state.checked) {
@@ -306,80 +581,108 @@ async function exportReport() {
   if (p) showToast('报告已导出：' + p);
 }
 
-// ---------- 规则库 ----------
+/* ---------- 规则库 ---------- */
+
 async function loadRulesPage() {
   const data = await window.api.listRules();
-  const builtins = data.builtins;
-  const custom = data.custom;
+  const builtins = data.builtins || [];
+  const custom = data.custom || [];
 
   const groups = {};
-  builtins.forEach(r => { groups[r.group] = (groups[r.group] || 0) + 1; });
+  builtins.forEach(r => {
+    groups[r.group] = (groups[r.group] || 0) + 1;
+  });
   const groupNames = Object.keys(groups);
 
-  // 导入页的概览角标
   const summary = $('scopeSummary');
   if (summary) summary.textContent = '内置 ' + builtins.length + ' 条 · ' + groupNames.length + ' 组';
 
-  $('ruleStats').innerHTML =
-    kpiCard({ label: '内置规则', value: builtins.length, unit: '条', foot: '随版本内置、只读', cls: 'accent-ok' }) +
-    kpiCard({ label: '可配置规则', value: custom.length, unit: '条', foot: '由 data/rules.json 追加' }) +
-    kpiCard({ label: '覆盖分组', value: groupNames.length, unit: '组', foot: groupNames.join(' · ') });
+  $('ruleTotal').textContent = builtins.length;
+  $('ruleGroupCount').textContent = groupNames.length;
+  $('ruleCustom').textContent = custom.length;
+  $('ruleGroups').innerHTML = groupNames
+    .map(g => '<span class="group-chip">' + esc(g) + '<i>' + groups[g] + '</i></span>')
+    .join('');
 
-  $('ruleGroups').innerHTML = groupNames.map(g =>
-    '<span class="group-chip">' + esc(g) + ' <i>' + groups[g] + ' 条</i></span>'
-  ).join('');
-
-  const rows = builtins.map(r =>
-    '<tr>' +
-    '<td class="col-mono">' + esc(r.id) + '</td>' +
-    '<td>' + esc(r.name) + '</td>' +
-    '<td class="col-group">' + esc(r.group) + '</td>' +
-    '<td><span class="level-tag ' + (r.level === 'error' ? 'error' : r.level === 'warning' ? 'warning' : 'suspect') + '">' +
-      levelName(r.level) + '</span></td>' +
-    '</tr>'
-  ).join('');
+  // 导入页右侧的每组条数，避免面板空荡
+  document.querySelectorAll('.scope-list li').forEach(li => {
+    const em = li.querySelector('.scope-num');
+    if (!em) return;
+    const n = groups[li.dataset.group] || 0;
+    em.textContent = n ? n + ' 条' : '—';
+  });
 
   $('ruleTable').innerHTML =
-    '<colgroup><col style="width:100px"><col><col style="width:158px"><col style="width:104px"></colgroup>' +
-    '<thead><tr><th class="num-col">编号</th><th>规则名称</th><th>分组</th><th>级别</th></tr></thead>' +
-    '<tbody>' + rows + '</tbody>';
+    '<colgroup><col style="width:8%"><col style="width:33%"><col style="width:32%"><col style="width:14%"><col style="width:13%"></colgroup>' +
+    '<thead><tr><th>编号</th><th>规则名称</th><th>校验字段</th><th>分组</th><th>级别</th></tr></thead>' +
+    '<tbody>' +
+    builtins
+      .map(r => {
+        const fields = (r.fields || []).join(' / ');
+        return (
+          '<tr>' +
+          '<td class="col-mono">' + esc(r.id) + '</td>' +
+          '<td>' + esc(r.name) + '</td>' +
+          '<td class="col-fields" title="' + esc(fields) + '">' + esc(fields || '—') + '</td>' +
+          '<td>' + esc(r.group) + '</td>' +
+          '<td><span class="level-tag ' + levelClass(r.level) + '">' + levelName(r.level) + '</span></td>' +
+          '</tr>'
+        );
+      })
+      .join('') +
+    '</tbody>';
 
   const cfg = await window.api.loadRules();
   const cfgDesc = cfg.description || '';
   const cfgCount = (cfg.rules || []).length;
-  $('customRulesHint').innerHTML = cfgCount > 0
-    ? '当前已启用 <b>' + cfgCount + '</b> 条可配置规则。' + esc(cfgDesc)
-    : '当前未配置额外规则。' + esc(cfgDesc) + '<br>新增规则后重启应用生效，规则文件位置：<code>data/rules.json</code>';
+  $('customRulesHint').innerHTML =
+    cfgCount > 0
+      ? '当前已启用 <b>' + cfgCount + '</b> 条可配置规则。' + esc(cfgDesc)
+      : '当前未配置额外规则。' + esc(cfgDesc) + '，文件位置 <code>data/rules.json</code>';
 }
 
-// ---------- 事件绑定 ----------
+/* ---------- 事件绑定 ---------- */
+
 $('pickFile').addEventListener('click', pickFile);
 $('runCheck').addEventListener('click', runCheck);
 $('exportReport').addEventListener('click', exportReport);
 $('goImport').addEventListener('click', () => switchView('import'));
-$('filterLevel').addEventListener('change', () => { if (state.result && state.checked) renderFilteredIssues(state.result.issues); });
-$('filterKeyword').addEventListener('input', () => { if (state.result && state.checked) renderFilteredIssues(state.result.issues); });
+
+$('detailPane').addEventListener('click', e => {
+  if (e.target.closest('#closeDetail')) {
+    $('resultBody').classList.remove('detail-open');
+  }
+});
+
+$('filterKeyword').addEventListener('input', () => {
+  state.keyword = $('filterKeyword').value;
+  if (state.checked) renderBench();
+});
 
 $('clearFile').addEventListener('click', () => {
   state.filePath = null;
   state.result = null;
   state.checked = false;
+  state.selected = null;
+  state.keyword = '';
+  state.level = '';
+  state.group = '';
+
   $('fileChip').hidden = true;
-  $('dropzone').hidden = false;
   $('importIntro').hidden = false;
-  $('filePanel').hidden = true;
-  $('previewPanel').hidden = true;
-  $('checkStats').hidden = true;
+  $('importBody').hidden = true;
   $('resultEmpty').hidden = false;
   $('resultBody').hidden = true;
-  $('navIssueCount').hidden = true;
+  $('railBadge').hidden = true;
   $('filterKeyword').value = '';
-  $('filterLevel').value = '';
   switchView('import');
 });
 
 const dz = $('dropzone');
-dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+dz.addEventListener('dragover', e => {
+  e.preventDefault();
+  dz.classList.add('dragover');
+});
 dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
 dz.addEventListener('drop', async e => {
   e.preventDefault();
@@ -396,3 +699,4 @@ dz.addEventListener('drop', async e => {
 });
 
 loadRulesPage();
+switchView('import');

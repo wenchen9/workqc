@@ -72,7 +72,8 @@ ipcMain.handle('validate-file', (_event, filePath) => {
       customer: i.rowData['客户名称'] || ''
     })),
     stats: result.stats,
-    rules: result.rules.map(r => ({ id: r.id, name: r.name, group: r.group, level: r.level }))
+    rules: result.rules.map(r => ({ id: r.id, name: r.name, group: r.group, level: r.level })),
+    skippedRules: result.skipped || []
   };
 });
 
@@ -97,7 +98,9 @@ ipcMain.handle('load-rules', () => {
 });
 
 ipcMain.handle('list-rules', () => {
-  const builtins = builtinRules().map(r => ({ id: r.id, name: r.name, group: r.group, level: r.level }));
+  const builtins = builtinRules().map(r => ({
+    id: r.id, name: r.name, group: r.group, level: r.level, fields: r.fields || []
+  }));
   const custom = loadConfigRules(path.join(__dirname, 'data', 'rules.json')).map(r => ({
     id: r.id, name: r.name, group: r.group, level: r.level, source: '可配置'
   }));

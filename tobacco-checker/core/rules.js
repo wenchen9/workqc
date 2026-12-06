@@ -645,14 +645,26 @@ function runRules(rows, options) {
     ...(opts.headers || []).map(n => String(n).trim()),
     ...(opts.rawHeaders || []).map(n => String(n).trim())
   ]);
-  const rules = (opts.rules || builtinRules()).filter(r => {
-    if (opts.disabledIds && opts.disabledIds.includes(r.id)) return false;
-    if (opts.fileKind === 'compare' && COMPARE_SKIP_RULES.has(r.id)) return false;
-    if (r.fields && r.fields.length) {
-      return r.fields.some(f => headerSet.has(String(f).trim()));
+  // 规则分三类：生效、因缺列跳过、按表类型不适用
+  // 跳过的不只是不执行，还要回传给界面，避免把"没查"当成"查过了"
+  const disabled = new Set(opts.disabledIds || []);
+  const rules = [];
+  const skipped = [];
+  for (const r of opts.rules || builtinRules()) {
+    if (disabled.has(r.id)) continue;
+    if (opts.fileKind === 'compare' && COMPARE_SKIP_RULES.has(r.id)) continue;
+    if (r.fields && r.fields.length && !r.fields.some(f => headerSet.has(String(f).trim()))) {
+      skipped.push({
+        id: r.id,
+        name: r.name,
+        group: r.group,
+        level: r.level,
+        missing: r.fields.filter(f => !headerSet.has(String(f).trim()))
+      });
+      continue;
     }
-    return true;
-  });
+    rules.push(r);
+  }
   const issues = [];
   const stats = { total: rows.length, passed: 0, problemRows: 0, issues: 0, byLevel: { error: 0, warning: 0, suspect: 0 }, byRule: {} };
 
@@ -693,7 +705,7 @@ function runRules(rows, options) {
     }
   });
 
-  return { issues, stats, rules };
+  return { issues, stats, rules, skipped };
 }
 
 module.exports = { builtinRules, loadConfigRules, runRules, ENUM };

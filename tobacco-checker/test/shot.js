@@ -51,7 +51,8 @@ function validate(filePath) {
       customer: i.rowData['客户名称'] || ''
     })),
     stats: result.stats,
-    rules: result.rules.map(r => ({ id: r.id, name: r.name, group: r.group, level: r.level }))
+    rules: result.rules.map(r => ({ id: r.id, name: r.name, group: r.group, level: r.level })),
+    skippedRules: result.skipped || []
   };
 }
 
@@ -76,7 +77,9 @@ app.whenReady().then(async () => {
     }
   });
   ipcMain.handle('list-rules', () => ({
-    builtins: builtinRules().map(r => ({ id: r.id, name: r.name, group: r.group, level: r.level })),
+    builtins: builtinRules().map(r => ({
+      id: r.id, name: r.name, group: r.group, level: r.level, fields: r.fields || []
+    })),
     custom: loadConfigRules(path.join(ROOT, 'data', 'rules.json')).map(r => ({
       id: r.id, name: r.name, group: r.group, level: r.level, source: '可配置'
     }))
@@ -109,9 +112,23 @@ app.whenReady().then(async () => {
       await sleep(3200);
       await shot(win, '03-result');
 
+      // 选中第一条问题，展开详情面板
+      await win.webContents.executeJavaScript(
+        `(function(){var r=document.querySelector('#issueList .list-row'); if(r) r.click();})()`
+      );
+      await sleep(700);
+      await shot(win, '04-detail');
+
+      // 切换为按商户聚合
+      await win.webContents.executeJavaScript(
+        `document.querySelector('#viewSeg .seg-btn[data-mode="shop"]').click()`
+      );
+      await sleep(700);
+      await shot(win, '05-shop');
+
       await win.webContents.executeJavaScript(`switchView('rules')`);
       await sleep(500);
-      await shot(win, '04-rules');
+      await shot(win, '06-rules');
     } else {
       console.log('跳过数据态截图，文件不存在:', INPUT);
     }
