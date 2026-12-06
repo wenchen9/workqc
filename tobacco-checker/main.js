@@ -1,5 +1,12 @@
 const { app, BrowserWindow, dialog, ipcMain } = require('electron');
 const path = require('path');
+
+// 办公电脑常见的显卡驱动异常会让 GPU 进程反复崩溃（GPU process isn't usable），
+// 表现为双击无窗口或白屏。本应用界面无 3D 内容，统一走软件渲染更稳。
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('disable-gpu');
+app.commandLine.appendSwitch('disable-software-rasterizer');
+app.commandLine.appendSwitch('disable-dev-shm-usage');
 const { parseExcel } = require('./core/excel');
 const { builtinRules, loadConfigRules, runRules } = require('./core/rules');
 const { exportReport } = require('./core/report');
