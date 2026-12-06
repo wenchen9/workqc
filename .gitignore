@@ -1,0 +1,15 @@
+# 依赖
+node_modules/
+
+# 测试与渲染产物（可重新生成）
+tobacco-checker/work/shots-v6/
+tobacco-checker/work/shots-small/
+tobacco-checker/work/*.xlsx
+tobacco-checker/work/*.png
+
+# 保留：work/shots-baseline（首轮美化前）、work/shots-final（首轮美化后）
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+*.log
