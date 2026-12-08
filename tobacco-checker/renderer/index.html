@@ -207,6 +207,23 @@
         </div>
 
         <div class="import-doc" id="importBody" hidden>
+          <!-- 常驻投放条：导入后仍然可见，随时补齐或更换另一份表 -->
+          <div class="src-bar" id="sourceBar">
+            <button class="src-slot" id="srcMain" type="button" data-slot="main">
+              <span class="src-role">主表</span>
+              <span class="src-name" id="srcMainName">放入省标《客户档案维护》</span>
+              <span class="src-act" id="srcMainAct">选择</span>
+            </button>
+            <span class="src-plus" aria-hidden="true">+</span>
+            <button class="src-slot" id="srcRef" type="button" data-slot="ref">
+              <span class="src-role alt">参照</span>
+              <span class="src-name" id="srcRefName">放入国标《维护情况查询》</span>
+              <span class="src-act" id="srcRefAct">选择</span>
+            </button>
+            <p class="src-hint" id="srcHint">两份都放好后自动按许可证号拼接</p>
+            <button class="src-reset" id="srcReset" type="button">清空重来</button>
+          </div>
+
           <div class="file-meta" id="filePanel">
             <div class="meta-lead">
               <span class="meta-name" id="infoName"></span>

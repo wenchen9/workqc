@@ -959,6 +959,128 @@ svg {
   padding: 18px 20px 20px;
 }
 
+/* 常驻投放条：解析出结果后仍留在页面顶部，随时补齐或更换文件 */
+.src-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.src-slot {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 9px;
+  border: 1px dashed #c8d2de;
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  text-align: left;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.src-slot:hover {
+  border-color: #9fb0c6;
+  background: var(--hover);
+}
+
+.src-slot.dragover {
+  border-color: var(--navy-800);
+  background: var(--selected);
+}
+
+.src-slot.filled {
+  border-style: solid;
+  border-color: #dbe2ea;
+  background: var(--panel);
+}
+
+.src-slot:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.src-role {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border-radius: 4px;
+  color: #1b3a56;
+  background: #eaf0f7;
+}
+
+.src-role.alt {
+  color: #8a6516;
+  background: #fbf3dd;
+}
+
+.src-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.src-slot.filled .src-name {
+  color: var(--text);
+}
+
+.src-act {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.src-slot:hover .src-act {
+  color: #2b4a68;
+}
+
+.src-plus {
+  flex: none;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.src-hint {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-3);
+  line-height: 1.45;
+}
+
+.src-hint.warn {
+  color: var(--warn);
+}
+
+.src-reset {
+  flex: none;
+  padding: 4px 9px;
+  border-radius: var(--r-sm);
+  font-size: 11.5px;
+  color: var(--text-3);
+  border: 1px solid transparent;
+}
+
+.src-reset:hover {
+  color: var(--text);
+  border-color: var(--line);
+  background: var(--hover);
+}
+
 .file-meta {
   flex: none;
   display: grid;

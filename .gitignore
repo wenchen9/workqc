@@ -2,14 +2,12 @@
 node_modules/
 
 # 测试与渲染产物（可重新生成）
-tobacco-checker/work/shots-v*/
-tobacco-checker/work/shots-small/
-tobacco-checker/work/shots-r*/
-tobacco-checker/work/shots-dual*/
+tobacco-checker/work/shots-*/
 tobacco-checker/work/*.xlsx
 tobacco-checker/work/*.png
 
-# 保留的对照图：shots-baseline（首轮美化前）、shots-final（当前版本，两表拼接）
+# 保留的对照图：shots-baseline（首轮美化前）、shots-final（两表拼接基准版）
+# 已入库的文件不受上面规则影响，新增截图目录一律不入库
 
 # 系统与编辑器
 .DS_Store
