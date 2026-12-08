@@ -1,11 +1,13 @@
 {
   "name": "tobacco-checker",
-  "version": "0.1.0",
-  "description": "烟草零售客户基础信息智能校对系统（离线桌面版）",
+  "version": "0.2.0",
+  "description": "烟草零售客户基础信息智能校对系统：两表按许可证号拼接后校验，错误格标黄导出（离线桌面版）",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/validate.js"
+    "test": "node test/validate.js",
+    "test:e2e": "node test/e2e.js",
+    "shot": "electron test/shot.js"
   },
   "author": "",
   "license": "UNLICENSED",
@@ -13,6 +15,7 @@
     "electron": "^31.0.0"
   },
   "dependencies": {
-    "xlsx": "^0.18.5"
+    "xlsx": "^0.18.5",
+    "xlsx-js-style": "^1.2.0"
   }
 }

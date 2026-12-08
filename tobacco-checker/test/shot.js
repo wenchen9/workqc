@@ -1,16 +1,19 @@
 // 界面截图脚本：以真实数据驱动渲染层，逐屏截图，用于视觉回归对比
-// 用法: npx electron test/shot.js [Excel路径] [输出目录名]
+// 用法: npx electron test/shot.js [主表] [国标表] [输出目录名] [1360x880]
+//   只给一个文件时按单表校验截图
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { parseExcel } = require('../core/excel');
-const { builtinRules, loadConfigRules, runRules } = require('../core/rules');
+const { analyzeSingle, analyzePair } = require('../core/pipeline');
+const { builtinRules, loadConfigRules } = require('../core/rules');
 
 const ROOT = path.join(__dirname, '..');
-const INPUT = process.argv[2] || 'C:\\Users\\adminchen\\Desktop\\qc\\国标维护情况查询(达川)20260610.xlsx';
-const TAG = process.argv[3] || '';
-const SIZE = (process.argv[4] || '1360x880').split('x').map(Number);
+const MAIN = process.argv[2] || '';
+const REF = process.argv[3] || '';
+const TAG = process.argv[4] || '';
+const SIZE = (process.argv[5] || '1360x880').split('x').map(Number);
 const OUTDIR = path.join(ROOT, 'work', 'shots' + (TAG ? '-' + TAG : ''));
+const DUAL = !!(MAIN && REF);
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -21,40 +24,6 @@ app.commandLine.appendSwitch('disable-software-rasterizer');
 app.commandLine.appendSwitch('disable-dev-shm-usage');
 
 const fileUrl = p => 'file:///' + path.resolve(p).split(path.sep).join('/').replace(/^\//, '');
-
-function validate(filePath) {
-  const parsed = parseExcel(filePath);
-  const rules = builtinRules().concat(loadConfigRules(path.join(ROOT, 'data', 'rules.json')));
-  const result = runRules(parsed.rows, {
-    rules,
-    headers: parsed.headerNorm,
-    rawHeaders: parsed.rawHeaders,
-    fileKind: parsed.fileKind
-  });
-  return {
-    fileName: path.basename(filePath),
-    headers: parsed.headers,
-    totalRows: parsed.totalRows,
-    fileKind: parsed.fileKind,
-    preview: parsed.rows.slice(0, 20),
-    issues: result.issues.map(i => ({
-      row: i.row,
-      ruleId: i.ruleId,
-      ruleName: i.ruleName,
-      group: i.group,
-      field: i.field,
-      value: i.value,
-      level: i.level,
-      message: i.message,
-      suggestion: i.suggestion,
-      license: i.rowData['零售户许可证号'] || i.rowData['许可证号'] || '',
-      customer: i.rowData['客户名称'] || ''
-    })),
-    stats: result.stats,
-    rules: result.rules.map(r => ({ id: r.id, name: r.name, group: r.group, level: r.level })),
-    skippedRules: result.skipped || []
-  };
-}
 
 async function shot(win, name) {
   const img = await win.webContents.capturePage();
@@ -67,7 +36,10 @@ app.whenReady().then(async () => {
   fs.mkdirSync(OUTDIR, { recursive: true });
 
   ipcMain.handle('select-file', () => null);
-  ipcMain.handle('validate-file', (_e, p) => validate(p));
+  ipcMain.handle('validate-file', (_e, p) => analyzeSingle(p, ROOT).payload);
+  ipcMain.handle('validate-files', (_e, payload) =>
+    analyzePair(payload.mainPath, payload.refPath, ROOT).payload
+  );
   ipcMain.handle('export-report', () => null);
   ipcMain.handle('load-rules', () => {
     try {
@@ -89,7 +61,7 @@ app.whenReady().then(async () => {
     width: SIZE[0],
     height: SIZE[1],
     show: true,
-    backgroundColor: '#f2f4f8',
+    backgroundColor: '#f5f6f8',
     webPreferences: {
       preload: path.join(ROOT, 'preload.js'),
       contextIsolation: true,
@@ -103,23 +75,31 @@ app.whenReady().then(async () => {
     await sleep(900);
     await shot(win, '01-import-empty');
 
-    if (fs.existsSync(INPUT)) {
-      await win.webContents.executeJavaScript(`state.filePath = ${JSON.stringify(INPUT)}; loadFile(${JSON.stringify(INPUT)})`);
-      await sleep(2600);
+    if (MAIN && fs.existsSync(MAIN)) {
+      if (DUAL) {
+        await win.webContents.executeJavaScript(
+          `state.mainPath = ${JSON.stringify(MAIN)}; state.refPath = ${JSON.stringify(REF)};` +
+            `markSlot('main', state.mainPath); markSlot('ref', state.refPath); refreshMerge()`
+        );
+        await sleep(4200);
+      } else {
+        await win.webContents.executeJavaScript(
+          `state.mainPath = ${JSON.stringify(MAIN)}; markSlot('main', state.mainPath); refreshMerge()`
+        );
+        await sleep(2600);
+      }
       await shot(win, '02-import-loaded');
 
       await win.webContents.executeJavaScript(`document.getElementById('runCheck').click()`);
       await sleep(3200);
       await shot(win, '03-result');
 
-      // 选中第一条问题，展开详情面板
       await win.webContents.executeJavaScript(
         `(function(){var r=document.querySelector('#issueList .list-row'); if(r) r.click();})()`
       );
       await sleep(700);
       await shot(win, '04-detail');
 
-      // 切换为按商户聚合
       await win.webContents.executeJavaScript(
         `document.querySelector('#viewSeg .seg-btn[data-mode="shop"]').click()`
       );
@@ -130,7 +110,7 @@ app.whenReady().then(async () => {
       await sleep(500);
       await shot(win, '06-rules');
     } else {
-      console.log('跳过数据态截图，文件不存在:', INPUT);
+      console.log('跳过数据态截图，文件不存在:', MAIN);
     }
   } catch (e) {
     console.error('SHOT_ERR', e);

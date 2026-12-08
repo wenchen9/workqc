@@ -36,13 +36,28 @@ const ENUM = {
   orderCycle: ['一周一次', '两周一次', '一月一次', '其他', '1', '2', '3', '4'],
   payMode: ['批量代扣', '主动支付', '现金结算', '对公转账', '其他', '1', '2', '3', '4', '5'],
   allStore: ['否', '是', '0', '1'],
-  manageSystem: ['否', '是，行业自有零售终端管理系统', '是，行业外零售终端管理系统', '0', '1', '2'],
-  scanData: ['否', '是，由行业自有零售终端管理系统提供', '是，由行业外零售终端管理系统提供', '0', '1', '2'],
+  // 国标系统里的真实下拉项是「行业外自有零售终端管理系统」，
+  // 早期写成「行业外零售终端管理系统」会把这 6% 的正常数据判成枚举错误，
+  // 两种写法都收，避免别的批次又冒出来
+  manageSystem: [
+    '否',
+    '是，行业自有零售终端管理系统',
+    '是，行业外自有零售终端管理系统',
+    '是，行业外零售终端管理系统',
+    '0', '1', '2'
+  ],
+  scanData: [
+    '否',
+    '是，由行业自有零售终端管理系统提供',
+    '是，由行业外自有零售终端管理系统提供',
+    '是，由行业外零售终端管理系统提供',
+    '0', '1', '2'
+  ],
   smokeArea: ['无', '有', '0', '1'],
   seasonType: ['非季节性客户', '景区', '渔区', '牧区', '高寒地区', '其他'],
   specialType: ['非特殊客户', '铁路', '监狱', '军队'],
   mutualGroup: ['非小组成员', '组长', '副组长', '组员'],
-  businessHours: ['12小时以下/天', '12-16小时/天', '16-24小时/天', '全天营业'],
+  businessHours: ['12小时以下/天', '12-16小时/天', '16-24小时/天', '全天营业', '1', '2', '3', '4'],
   creditLevel: ['AAA', 'AA', 'A', 'B', 'C', 'D']
 };
 
@@ -87,9 +102,40 @@ function inEnum(v, list) {
   return list.some(x => norm(x) === nv);
 }
 
+// 多值字段：订货方式是「移动端订货,PC订货」这种逗号拼接，
+// 逐个值都要在枚举内，整串也要能匹配（避免把拆错的值放过去）
+function inEnumMulti(v, list, multi) {
+  if (isEmpty(v)) return true;
+  if (!multi) return inEnum(v, list);
+  if (inEnum(v, list)) return true;
+  const parts = String(v)
+    .split(/[,，、;；]/)
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (!parts.length) return true;
+  return parts.every(p => inEnum(p, list));
+}
+
 function makeRule(id, group, name, level, check, fields) {
   return { id, group, name, level, check, fields: fields || [], source: '内置规则' };
 }
+
+// 五张门店照片列（国标表 17-21 列），人工核对时就是把填「无」的格子标黄
+const PHOTO_FIELDS = ['门头照片', '许可证照片', '卷烟经营照片', '店铺周边环境照片', '店铺内部环境照片'];
+const PHOTO_NONE_VALUES = ['无', '沒有', '没有', '否', '空', '/', '暂无'];
+
+// 同一字段在两类表里的两种列名：单表看国标原名，拼接后看「国标」前缀
+// 规则的可执行判断和取值都要认这两种写法，否则拼好的表里这几条会静默失效
+const FIELD_ALIASES = {
+  是否使用零售终端管理系统: ['是否使用零售终端管理系统', '国标是否使用零售终端管理系统'],
+  是否可获取终端扫码数据: ['是否可获取终端扫码数据', '国标是否可获取终端扫码数据'],
+  // 同名不同义：省标「订货方式」是网上订货/移动订货（手机）的业务叫法，
+  // 规范枚举在国标侧；「订货周期」省标是星期几，国标才是频次。
+  // 拼接后必须优先查国标列，否则会把整批数据误判成枚举错误。
+  订货方式: ['国标订货方式', '订货方式'],
+  订货周期: ['国标订货周期', '订货周期']
+};
+const aliasesOf = f => FIELD_ALIASES[f] || [f];
 
 // ---------- 内置规则 ----------
 function builtinRules() {
@@ -109,7 +155,6 @@ function builtinRules() {
     ['01-13', '店铺门头名称', '店铺门头名称'],
     ['01-14', '店铺具体地址', '店铺具体地址'],
     ['01-15', '订货电话', '订货电话'],
-    ['01-16', '门店照片', '门店照片'],
   ];
   for (const [id, name, field] of req1) {
     R.push(makeRule(id, '识别信息', `${name}必填`, 'error', row => {
@@ -121,15 +166,31 @@ function builtinRules() {
     }, [field]));
   }
 
-  // 门店照片列：国标表有多张照片列，任一张存在即可
-  R.push(makeRule('01-16b', '识别信息', '门店照片至少1张', 'error', row => {
-    const photoFields = ['门头照片', '许可证照片', '卷烟经营照片', '店铺周边环境照片', '店铺内部环境照片'];
-    const present = photoFields.filter(f => !isEmpty(row[f]));
+  // 五张门店照片：不再只查「门店照片」这个不存在的虚拟列，
+  // 逐列检查内容，填「无」的单独标出来提醒（对齐人工逐格标黄的做法）
+  PHOTO_FIELDS.forEach((field, i) => {
+    R.push(makeRule('01-16' + 'abcde'[i], '识别信息', `${field}填写为无`, 'warning', row => {
+      const v = str(row[field]).trim();
+      if (PHOTO_NONE_VALUES.includes(v)) {
+        return {
+          field,
+          value: v,
+          message: `${field}填写为“${v}”`,
+          suggestion: '请核实该照片是否确实缺失，缺失的尽快补拍上传'
+        };
+      }
+      return null;
+    }, [field]));
+  });
+
+  // 五列全空才算一张都没有；填「无」的情况已由上面逐列提醒，不重复报错
+  R.push(makeRule('01-17', '识别信息', '门店照片至少1张', 'error', row => {
+    const present = PHOTO_FIELDS.filter(f => !isEmpty(row[f]));
     if (present.length === 0) {
-      return { field: '门店照片', value: '', message: '门店照片至少需1张', suggestion: '请补充门头照片或经营照片' };
+      return { field: PHOTO_FIELDS[0], value: '', message: '五张门店照片列均未填写', suggestion: '请至少补充门头照片与许可证照片' };
     }
     return null;
-  }, ['门头照片', '许可证照片', '卷烟经营照片', '店铺周边环境照片', '店铺内部环境照片']));
+  }, PHOTO_FIELDS));
 
   // ===== 1）识别信息：枚举/格式 =====
   R.push(makeRule('01-03e', '识别信息', '零售许可证状态枚举', 'error', row => {
@@ -457,25 +518,33 @@ function builtinRules() {
     }, [field]));
   }
 
+  // 第五个元素标记是否为多值字段（逗号拼接），逐个值校验
   const enum3 = [
-    ['03-01e', '营业时间枚举', '营业时间', ENUM.businessHours],
-    ['03-02e', '是否连锁枚举', '是否连锁', ENUM.chainFlag],
-    ['03-03e', '连锁性质枚举', '连锁性质', ENUM.chainNature],
-    ['03-04e', '连锁范围枚举', '连锁范围', ENUM.chainScope],
-    ['03-06e', '是否行业自有流通品牌枚举', '是否行业自有流通品牌', ENUM.systemFlag],
-    ['03-07e', '订货方式枚举', '订货方式', ENUM.orderMode],
-    ['03-08e', '是否商零网配枚举', '是否商零网配', ENUM.onlineFlag],
-    ['03-09e', '订货周期枚举', '订货周期', ENUM.orderCycle],
-    ['03-10e', '结算方式枚举', '结算方式', ENUM.payMode],
+    ['03-01e', '营业时间枚举', '营业时间', ENUM.businessHours, false],
+    ['03-02e', '是否连锁枚举', '是否连锁', ENUM.chainFlag, false],
+    ['03-03e', '连锁性质枚举', '连锁性质', ENUM.chainNature, false],
+    ['03-04e', '连锁范围枚举', '连锁范围', ENUM.chainScope, false],
+    ['03-06e', '是否行业自有流通品牌枚举', '是否行业自有流通品牌', ENUM.systemFlag, false],
+    ['03-07e', '订货方式枚举', '订货方式', ENUM.orderMode, true],
+    ['03-08e', '是否商零网配枚举', '是否商零网配', ENUM.onlineFlag, false],
+    ['03-09e', '订货周期枚举', '订货周期', ENUM.orderCycle, false],
+    ['03-10e', '结算方式枚举', '结算方式', ENUM.payMode, false],
   ];
-  for (const [id, name, field, list] of enum3) {
+  for (const [id, name, field, list, multi] of enum3) {
+    const names = aliasesOf(field);
     R.push(makeRule(id, '经营模式', name, 'error', row => {
-      const v = row[field];
-      if (!inEnum(v, list)) {
-        return { field, value: v, message: `${field}“${v}”不在允许范围内`, suggestion: '请修正为规范枚举值' };
+      const f = actualField(row, names);
+      const v = row[f];
+      if (!inEnumMulti(v, list, multi)) {
+        return {
+          field: f,
+          value: v,
+          message: `${name.replace(/枚举$/, '')}“${v}”不在允许范围内`,
+          suggestion: '请修正为规范枚举值'
+        };
       }
       return null;
-    }, [field]));
+    }, names));
   }
 
   // 连锁联动
@@ -517,13 +586,15 @@ function builtinRules() {
     ['04-13', '是否可获取终端扫码数据', '是否可获取终端扫码数据'],
   ];
   for (const [id, name, field] of req4) {
+    const names = aliasesOf(field);
     R.push(makeRule(id, '经营水平', `${name}必填`, 'error', row => {
-      const v = row[field];
+      const f = actualField(row, names);
+      const v = row[f];
       if (isEmpty(v)) {
-        return { field, value: v, message: `${name}字段不得为空`, suggestion: '请补充填写' };
+        return { field: f, value: v, message: `${name}字段不得为空`, suggestion: '请补充填写' };
       }
       return null;
-    }, [field]));
+    }, names));
   }
 
   const enum4 = [
@@ -532,29 +603,35 @@ function builtinRules() {
     ['04-13e', '是否可获取终端扫码数据枚举', '是否可获取终端扫码数据', ENUM.scanData],
   ];
   for (const [id, name, field, list] of enum4) {
+    const names = aliasesOf(field);
     R.push(makeRule(id, '经营水平', name, 'error', row => {
-      const v = row[field];
+      const f = actualField(row, names);
+      const v = row[f];
       if (!inEnum(v, list)) {
-        return { field, value: v, message: `${field}“${v}”不在允许范围内`, suggestion: '请修正为规范枚举值' };
+        return { field: f, value: v, message: `${name.replace(/枚举$/, '')}“${v}”不在允许范围内`, suggestion: '请修正为规范枚举值' };
       }
       return null;
-    }, [field]));
+    }, names));
   }
 
   // 04-12/04-13 联动：行业外管理系统 ↔ 扫码数据
+  const SYS_NAMES = aliasesOf('是否使用零售终端管理系统');
+  const SCAN_NAMES = aliasesOf('是否可获取终端扫码数据');
   R.push(makeRule('04-12l', '经营水平', '零售终端管理系统与扫码数据联动', 'error', row => {
-    const system = row['是否使用零售终端管理系统'];
-    const scan = row['是否可获取终端扫码数据'];
+    const sysField = actualField(row, SYS_NAMES);
+    const scanField = actualField(row, SCAN_NAMES);
+    const system = row[sysField];
+    const scan = row[scanField];
     if (isEmpty(system) || isEmpty(scan)) return null;
     const s = norm(system), c = norm(scan);
     if (s === norm('是，行业外零售终端管理系统') && c === norm('是，由行业自有零售终端管理系统提供')) {
-      return { field: '是否可获取终端扫码数据', value: scan, message: '行业外系统不应获取行业自有扫码数据', suggestion: '请改为“否”或行业外提供', level: 'error' };
+      return { field: scanField, value: scan, message: '行业外系统不应获取行业自有扫码数据', suggestion: '请改为“否”或行业外提供', level: 'error' };
     }
     if (s === norm('是，行业自有零售终端管理系统') && c === norm('是，由行业外零售终端管理系统提供')) {
-      return { field: '是否可获取终端扫码数据', value: scan, message: '行业自有系统不应获取行业外扫码数据', suggestion: '请改为行业自有提供', level: 'error' };
+      return { field: scanField, value: scan, message: '行业自有系统不应获取行业外扫码数据', suggestion: '请改为行业自有提供', level: 'error' };
     }
     return null;
-  }, ['是否使用零售终端管理系统', '是否可获取终端扫码数据']));
+  }, [...SYS_NAMES, ...SCAN_NAMES]));
 
   // ===== 5）终端资源 =====
   const req5 = [

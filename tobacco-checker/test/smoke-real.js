@@ -38,8 +38,13 @@ app.on('browser-window-created', (_e, win) => {
   });
 });
 
+// main.js 顶部要调 app.disableHardwareAcceleration()，只能在 app ready 之前调，
+// 所以必须在文件顶层 require，不能放进 whenReady 里面
+require(path.join(ROOT, 'main.js'));
+
 app.whenReady().then(() => {
-  require(path.join(ROOT, 'main.js'));
+  // nothing here: main.js 必须在自己 ready 之前就完成 GPU 开关，
+  // 所以在文件顶部直接 require，见下方
 });
 
 setTimeout(() => {

@@ -76,6 +76,13 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>
             <span class="btn-label">开始校验</span>
           </button>
+          <label class="layout-pick" id="layoutWrap" hidden>
+            <span>底稿</span>
+            <select id="exportLayout" aria-label="底稿列版式">
+              <option value="narrow">业务版 44 列</option>
+              <option value="full">全量版 全部列</option>
+            </select>
+          </label>
           <button class="btn primary" id="exportReport" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 4.5v10m0 0l-3.5-3.5M12 14.5l3.5-3.5"/>
@@ -90,21 +97,39 @@
       <section class="view active" id="view-import">
         <div class="import-split" id="importIntro">
           <div class="stage" id="dropzone">
-            <div class="stage-mark">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M7 17.5A4.5 4.5 0 017.4 8.6a5.6 5.6 0 0110.7 1.4A3.9 3.9 0 0117.5 17.5"/>
-                <path d="M12 20.5V11m0 0l-3 3m3-3l3 3"/>
-              </svg>
+            <div class="stage-head">
+              <h2>放入两份导出表</h2>
+              <p>省标《客户档案维护》为主表，国标《维护情况查询》补字段，按许可证号拼成一张再校验</p>
             </div>
-            <h2 class="stage-title">把 Excel 拖到这里</h2>
-            <p class="stage-sub">支持 xlsx / xls，自动识别表头行与表类型</p>
-            <button class="btn primary lg" id="pickFile">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M4 7.5A1.5 1.5 0 015.5 6h3.2l1.8 2.2h7A1.5 1.5 0 0119 9.7v8.8A1.5 1.5 0 0117.5 20h-12A1.5 1.5 0 014 18.5v-11z"/>
-              </svg>
-              选择文件
-            </button>
-            <p class="stage-note">文件只在本机内存解析，不上传、不入库</p>
+            <div class="slot-row">
+              <button class="slot" id="slotMain" type="button" data-slot="main">
+                <span class="slot-role">主表</span>
+                <svg class="slot-ico" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4.5 6.2h15M4.5 11.4h15M4.5 16.6h9"/>
+                  <path d="M3.2 4.4h17.6v15.2H3.2z"/>
+                </svg>
+                <strong>客户档案维护</strong>
+                <em>省标导出 · 许可证号、业态、终端层级</em>
+                <span class="slot-file" id="slotMainFile" hidden></span>
+              </button>
+
+              <div class="slot-join" aria-hidden="true">
+                <span class="join-plus">+</span>
+                <em>按许可证号拼接</em>
+              </div>
+
+              <button class="slot" id="slotRef" type="button" data-slot="ref">
+                <span class="slot-role alt">参照</span>
+                <svg class="slot-ico" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4.5 6.2h15M4.5 11.4h15M4.5 16.6h15"/>
+                  <path d="M3.2 4.4h17.6v15.2H3.2z"/>
+                </svg>
+                <strong>国标维护情况查询</strong>
+                <em>国标导出 · 信用代码、有效期、五张照片</em>
+                <span class="slot-file" id="slotRefFile" hidden></span>
+              </button>
+            </div>
+            <p class="stage-note">两个文件都只在本机解析，不上传、不入库；只放一个已拼好的成品表也能直接校验</p>
           </div>
 
           <aside class="scope">
@@ -158,26 +183,26 @@
               <div class="flow-step">
                 <i class="flow-n">1</i>
                 <div class="flow-txt">
-                  <strong>选择文件</strong>
-                  <span>前 8 行打分定位表头行</span>
+                  <strong>两表拼接</strong>
+                  <span>省标为主、国标补列，按许可证号匹配</span>
                 </div>
               </div>
               <div class="flow-step">
                 <i class="flow-n">2</i>
                 <div class="flow-txt">
-                  <strong>匹配规则</strong>
-                  <span>只执行本表有对应列的规则</span>
+                  <strong>逐行校验</strong>
+                  <span>只执行表头有对应列的规则</span>
                 </div>
               </div>
               <div class="flow-step">
                 <i class="flow-n">3</i>
                 <div class="flow-txt">
-                  <strong>逐条整改</strong>
-                  <span>核对问题明细，导出报告留档</span>
+                  <strong>标黄导出</strong>
+                  <span>底稿按错误格标黄，可直接下发整改</span>
                 </div>
               </div>
             </div>
-            <p class="scope-foot">按表头自动匹配适用规则，缺列的规则不会执行，导入后会在结果页明确列出。</p>
+            <p class="scope-foot">省标与国标同名不同义的字段各自保留，规则按语义各查各的，不会互相覆盖。</p>
           </aside>
         </div>
 
@@ -187,20 +212,15 @@
               <span class="meta-name" id="infoName"></span>
               <span class="tag" id="fileKindBadge"></span>
             </div>
-            <div class="meta-facts">
-              <span><b id="infoRows"></b> 数据行</span>
-              <span class="meta-sep"></span>
-              <span><b id="infoCols"></b> 列</span>
-              <span class="meta-sep"></span>
-              <span id="infoType"></span>
-            </div>
+            <div class="meta-facts" id="metaFacts"></div>
+            <div class="meta-diff" id="mergeDiff" hidden></div>
             <div class="meta-note" id="ruleScopeNote">正在核对规则适用范围…</div>
           </div>
 
           <div class="preview" id="previewPanel">
             <div class="pane-head">
               <h2>数据预览</h2>
-              <span class="pane-hint">前 20 行，用于确认表头是否识别正确</span>
+              <span class="pane-hint">拼接结果前 20 行，用于确认表头与取值是否正确</span>
             </div>
             <div class="table-scroll">
               <table id="previewTable"></table>
@@ -221,7 +241,7 @@
             </svg>
           </div>
           <h2>还没有校验结果</h2>
-          <p>先在「导入与校验」里选一份国标维护表，校验后这里会按问题逐条列出。</p>
+          <p>先在「导入与校验」里放国标表与客户档案表，拼接后这里会按问题逐条列出。</p>
           <button class="btn" id="goImport">去导入文件</button>
         </div>
 

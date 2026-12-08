@@ -1,13 +1,15 @@
 /* 渲染层：三区工作台（筛选轨 / 列表 / 详情） */
 
 const state = {
-  filePath: null,
+  mainPath: null, // 省标《客户档案维护》
+  refPath: null, // 国标《维护情况查询》
   result: null,
   mode: 'issue', // issue | shop
   level: '',
   group: '',
   keyword: '',
   selected: null, // issueKey 或商户许可证号
+  layout: 'narrow', // 底稿版式：narrow 业务版 / full 全量版
   checked: false
 };
 
@@ -47,14 +49,17 @@ function showToast(msg) {
 
 function setLoading(on) {
   const runBtn = $('runCheck');
-  const pickBtn = $('pickFile');
   if (runBtn) {
     runBtn.disabled = on;
     runBtn.classList.toggle('loading', on);
     const label = runBtn.querySelector('.btn-label');
     if (label) label.textContent = on ? '校验中…' : '开始校验';
   }
-  if (pickBtn) pickBtn.disabled = on;
+  ['slotMain', 'slotRef'].forEach(id => {
+    const el = $(id);
+    if (el) el.disabled = on;
+  });
+  $('dropzone').classList.toggle('busy', on);
 }
 
 /* ---------- 导航 ---------- */
@@ -79,22 +84,56 @@ function switchView(view) {
 
   $('runCheck').hidden = !(view === 'import' && hasFile && !state.checked);
   $('exportReport').hidden = !(view === 'result' && hasIssues);
+  $('layoutWrap').hidden = !(view === 'result' && hasIssues);
   $('searchWrap').hidden = !(view === 'result' && hasIssues);
 }
 
 /* ---------- 导入 ---------- */
 
-async function pickFile() {
-  const p = await window.api.selectFile();
-  if (!p) return;
-  state.filePath = p;
-  await loadFile(p);
+const SLOT_LABEL = { main: '主表', ref: '参照表' };
+
+// 选完文件立刻回填投放位，让人看得见自己放的是哪一份
+function markSlot(which, filePath) {
+  const box = $(which === 'main' ? 'slotMainFile' : 'slotRefFile');
+  const slot = $(which === 'main' ? 'slotMain' : 'slotRef');
+  if (!box) return;
+  if (!filePath) {
+    box.hidden = true;
+    box.textContent = '';
+    box.removeAttribute('title');
+    slot.classList.remove('filled');
+    return;
+  }
+  const name = String(filePath).split(/[\\/]/).pop();
+  box.textContent = name;
+  box.title = filePath;
+  box.hidden = false;
+  slot.classList.add('filled');
 }
 
-async function loadFile(filePath) {
+async function pickSlot(which) {
+  const title =
+    which === 'main'
+      ? '选择省标《客户档案维护》导出表'
+      : '选择国标《维护情况查询》导出表';
+  const p = await window.api.selectFile({ title });
+  if (!p) return;
+  if (which === 'main') state.mainPath = p;
+  else state.refPath = p;
+  markSlot(which, p);
+  await refreshMerge();
+}
+
+// 两个文件齐了就走拼接校验，只有一个就走单表校验（兼容已拼好的成品表）
+async function refreshMerge() {
+  if (!state.mainPath && !state.refPath) return;
   setLoading(true);
   try {
-    const data = await window.api.validateFile(filePath);
+    const data =
+      state.mainPath && state.refPath
+        ? await window.api.validateFiles({ mainPath: state.mainPath, refPath: state.refPath })
+        : await window.api.validateFile(state.mainPath || state.refPath);
+
     state.result = data;
     state.checked = false;
     state.selected = null;
@@ -111,21 +150,69 @@ async function loadFile(filePath) {
     $('fileName').title = data.fileName;
 
     switchView('import');
-    showToast('解析完成：' + num(data.totalRows) + ' 行，可开始校验');
+    showToast(
+      data.mode === 'merged'
+        ? '拼接完成：' + num(data.merge.mergedRows) + ' 户，可开始校验'
+        : '解析完成：' + num(data.totalRows) + ' 行，可开始校验'
+    );
   } catch (e) {
-    showToast('读取失败：' + e.message);
+    showToast('读取失败：' + (e.message || e));
   } finally {
     setLoading(false);
   }
 }
 
 function renderImport(data) {
-  $('infoName').textContent = data.fileName;
+  const merged = data.mode === 'merged';
+  $('infoName').textContent = merged ? '双表拼接结果' : data.fileName;
   $('infoName').title = data.fileName;
-  $('infoRows').textContent = num(data.totalRows);
-  $('infoCols').textContent = data.headers.length;
-  $('infoType').textContent = data.fileKind === 'compare' ? '省标国标对照表' : '国标维护表';
-  $('fileKindBadge').textContent = data.fileKind === 'compare' ? '对照校验' : '国标校验';
+  $('fileKindBadge').textContent = merged ? '双表拼接' : data.fileKind === 'compare' ? '成品表' : '国标单表';
+  $('fileKindBadge').className = 'tag' + (merged ? ' tag-merge' : '');
+
+  const facts = $('metaFacts');
+  const sep = '<span class="meta-sep"></span>';
+  if (merged) {
+    const m = data.merge;
+    facts.innerHTML = [
+      '<span><b>' + num(m.mainRows) + '</b> 主表行</span>',
+      '<span><b>' + num(m.refRows) + '</b> 国标行</span>',
+      sep,
+      '<span><b>' + num(m.mergedRows) + '</b> 合并户数</span>',
+      '<span class="ok-text"><b>' + num(m.matched) + '</b> 户匹配</span>',
+      sep,
+      '<span><b>' + num(m.totalColumns) + '</b> 列全量 · 底稿业务版 <b>' + num(m.narrowColumns) + '</b> 列</span>'
+    ].join('');
+  } else {
+    facts.innerHTML = [
+      '<span><b>' + num(data.totalRows) + '</b> 数据行</span>',
+      sep,
+      '<span><b>' + num(data.headers.length) + '</b> 列</span>',
+      sep,
+      '<span>表头在第 ' + data.headerRow + ' 行</span>'
+    ].join('');
+  }
+
+  // 两侧对不上的户单独提示，不能悄悄吞掉
+  const diff = $('mergeDiff');
+  if (merged) {
+    const m = data.merge;
+    const parts = [];
+    if (m.onlyMainCount) parts.push('仅主表有 <b>' + num(m.onlyMainCount) + '</b> 户（国标缺对应记录，国标侧字段为空）');
+    if (m.onlyRefCount) parts.push('仅国标有 <b>' + num(m.onlyRefCount) + '</b> 户（不在本次主表范围）');
+    if (m.mainNoKeyRows) parts.push('主表有 <b>' + num(m.mainNoKeyRows) + '</b> 行许可证号为空，未能参与匹配');
+    if (m.refNoKeyRows) parts.push('国标有 <b>' + num(m.refNoKeyRows) + '</b> 行许可证号为空，未能参与匹配');
+    if (m.dupMainKeys && m.dupMainKeys.length) parts.push('主表重复许可证号 <b>' + num(m.dupMainKeys.length) + '</b> 个');
+    if (m.dupRefKeys && m.dupRefKeys.length) parts.push('国标重复许可证号 <b>' + num(m.dupRefKeys.length) + '</b> 个');
+    const sw = data.swapped ? '<span class="diff-note">两个文件放反了，已按表头自动对调</span>' : '';
+    if (parts.length || sw) {
+      diff.innerHTML = sw + (parts.length ? '<span>' + parts.join('；') + '</span>' : '');
+      diff.hidden = false;
+    } else {
+      diff.hidden = true;
+    }
+  } else {
+    diff.hidden = true;
+  }
 
   // 规则适用范围：因缺列而不执行的规则
   const note = $('ruleScopeNote');
@@ -162,12 +249,12 @@ function renderPreview(data) {
 /* ---------- 校验 ---------- */
 
 async function runCheck() {
-  if (!state.filePath) {
-    showToast('请先选择 Excel 文件');
+  if (!state.mainPath && !state.refPath) {
+    showToast('请先放入省标客户档案表与国标维护表');
     return;
   }
   if (!state.result) {
-    await loadFile(state.filePath);
+    await refreshMerge();
     if (!state.result) return;
   }
   setLoading(true);
@@ -571,14 +658,14 @@ async function exportReport() {
     showToast('暂无可导出的校验结果，请先执行校验');
     return;
   }
-  const p = await window.api.exportReport({
-    result: {
-      issues: state.result.issues,
-      stats: state.result.stats,
-      rules: state.result.rules
-    }
-  });
-  if (p) showToast('报告已导出：' + p);
+  const layout = $('exportLayout').value || state.layout;
+  const info = await window.api.exportReport({ layout });
+  if (!info) return;
+  const name = info.layout === 'full' ? '全量版' : '业务版';
+  showToast(
+    name + '底稿已导出：' + info.columns + ' 列，标黄 ' + num(info.marked) + ' 格' +
+      (info.missed ? '（另有 ' + num(info.missed) + ' 条问题字段不在本版列内）' : '')
+  );
 }
 
 /* ---------- 规则库 ---------- */
@@ -643,10 +730,15 @@ async function loadRulesPage() {
 
 /* ---------- 事件绑定 ---------- */
 
-$('pickFile').addEventListener('click', pickFile);
+$('slotMain').addEventListener('click', () => pickSlot('main'));
+$('slotRef').addEventListener('click', () => pickSlot('ref'));
 $('runCheck').addEventListener('click', runCheck);
 $('exportReport').addEventListener('click', exportReport);
 $('goImport').addEventListener('click', () => switchView('import'));
+
+$('exportLayout').addEventListener('change', () => {
+  state.layout = $('exportLayout').value;
+});
 
 $('detailPane').addEventListener('click', e => {
   if (e.target.closest('#closeDetail')) {
@@ -660,13 +752,17 @@ $('filterKeyword').addEventListener('input', () => {
 });
 
 $('clearFile').addEventListener('click', () => {
-  state.filePath = null;
+  state.mainPath = null;
+  state.refPath = null;
   state.result = null;
   state.checked = false;
   state.selected = null;
   state.keyword = '';
   state.level = '';
   state.group = '';
+
+  markSlot('main', null);
+  markSlot('ref', null);
 
   $('fileChip').hidden = true;
   $('importIntro').hidden = false;
@@ -678,24 +774,30 @@ $('clearFile').addEventListener('click', () => {
   switchView('import');
 });
 
-const dz = $('dropzone');
-dz.addEventListener('dragover', e => {
-  e.preventDefault();
-  dz.classList.add('dragover');
-});
-dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
-dz.addEventListener('drop', async e => {
-  e.preventDefault();
-  dz.classList.remove('dragover');
-  const file = e.dataTransfer.files && e.dataTransfer.files[0];
-  if (!file) return;
-  if (!/\.(xlsx|xls)$/i.test(file.name)) {
-    showToast('仅支持 xlsx / xls 文件');
-    return;
-  }
-  const p = window.api.getPathForFile(file);
-  state.filePath = p;
-  await loadFile(p);
+// 拖拽：落到哪个投放位就填哪个，不用先想清楚再点
+['main', 'ref'].forEach(which => {
+  const slot = $(which === 'main' ? 'slotMain' : 'slotRef');
+  slot.addEventListener('dragover', e => {
+    e.preventDefault();
+    slot.classList.add('dragover');
+  });
+  slot.addEventListener('dragleave', () => slot.classList.remove('dragover'));
+  slot.addEventListener('drop', async e => {
+    e.preventDefault();
+    e.stopPropagation();
+    slot.classList.remove('dragover');
+    const file = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!file) return;
+    if (!/\.(xlsx|xls)$/i.test(file.name)) {
+      showToast('仅支持 xlsx / xls 文件');
+      return;
+    }
+    const p = window.api.getPathForFile(file);
+    if (which === 'main') state.mainPath = p;
+    else state.refPath = p;
+    markSlot(which, p);
+    await refreshMerge();
+  });
 });
 
 loadRulesPage();
